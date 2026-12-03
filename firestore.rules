@@ -1,0 +1,392 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Catch-All Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidNumericString(val) {
+      return val is string && val.size() <= 16 && (val == '' || val.matches('^-?[0-9]+(\\.[0-9]+)?$'));
+    }
+
+    function isValidCoordinateString(val) {
+      return val is string && val.size() <= 24 && (val == '' || val.matches('^-?[0-9]+(\\.[0-9]+)?$'));
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidOptionalDateString(val) {
+      return val is string && (val == '' || (val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')));
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidClientSite(data) {
+      return data.keys().hasAll([
+          'ownerId', 'companyName', 'siteName', 'address', 'contactPerson',
+          'contactPhone', 'contactEmail', 'amcStatus', 'primaryEquipment', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'companyName', 'siteName', 'address', 'contactPerson',
+          'contactPhone', 'contactEmail', 'amcStatus', 'primaryEquipment', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 160 &&
+        data.siteName is string && data.siteName.size() <= 160 &&
+        data.address is string && data.address.size() <= 400 &&
+        data.contactPerson is string && data.contactPerson.size() <= 120 &&
+        data.contactPhone is string && data.contactPhone.size() <= 40 &&
+        data.contactEmail is string && data.contactEmail.size() <= 254 &&
+        data.amcStatus in ['Active AMC', 'On-Call', 'Warranty', 'Expired'] &&
+        data.primaryEquipment is string && data.primaryEquipment.size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReadings(r) {
+      return r is map &&
+        r.size() >= 7 && r.size() <= 20 &&
+        r.keys().hasOnly([
+          'supplyAirTemp', 'returnAirTemp', 'suctionPressure', 'dischargePressure',
+          'compressorAmps', 'compressorAmpsR', 'compressorAmpsY', 'compressorAmpsB',
+          'voltage', 'voltageR', 'voltageY', 'voltageB',
+          'blowerMotorAmpsR', 'blowerMotorAmpsY', 'blowerMotorAmpsB',
+          'ambientTemp', 'refrigerantAdded',
+          'inletWaterTemp', 'outletWaterTemp', 'setpointTemp'
+        ]) &&
+        r.supplyAirTemp is string && r.supplyAirTemp.size() <= 16 &&
+        r.returnAirTemp is string && r.returnAirTemp.size() <= 16 &&
+        r.suctionPressure is string && r.suctionPressure.size() <= 16 &&
+        r.dischargePressure is string && r.dischargePressure.size() <= 16 &&
+        r.compressorAmps is string && r.compressorAmps.size() <= 16 &&
+        (!('compressorAmpsR' in r) || (r.compressorAmpsR is string && r.compressorAmpsR.size() <= 16)) &&
+        (!('compressorAmpsY' in r) || (r.compressorAmpsY is string && r.compressorAmpsY.size() <= 16)) &&
+        (!('compressorAmpsB' in r) || (r.compressorAmpsB is string && r.compressorAmpsB.size() <= 16)) &&
+        r.voltage is string && r.voltage.size() <= 16 &&
+        (!('voltageR' in r) || (r.voltageR is string && r.voltageR.size() <= 16)) &&
+        (!('voltageY' in r) || (r.voltageY is string && r.voltageY.size() <= 16)) &&
+        (!('voltageB' in r) || (r.voltageB is string && r.voltageB.size() <= 16)) &&
+        (!('blowerMotorAmpsR' in r) || (r.blowerMotorAmpsR is string && r.blowerMotorAmpsR.size() <= 16)) &&
+        (!('blowerMotorAmpsY' in r) || (r.blowerMotorAmpsY is string && r.blowerMotorAmpsY.size() <= 16)) &&
+        (!('blowerMotorAmpsB' in r) || (r.blowerMotorAmpsB is string && r.blowerMotorAmpsB.size() <= 16)) &&
+        r.ambientTemp is string && r.ambientTemp.size() <= 16 &&
+        (!('refrigerantAdded' in r) || (r.refrigerantAdded is string && r.refrigerantAdded.size() <= 16)) &&
+        (!('inletWaterTemp' in r) || (r.inletWaterTemp is string && r.inletWaterTemp.size() <= 16)) &&
+        (!('outletWaterTemp' in r) || (r.outletWaterTemp is string && r.outletWaterTemp.size() <= 16)) &&
+        (!('setpointTemp' in r) || (r.setpointTemp is string && r.setpointTemp.size() <= 16));
+    }
+
+    function isValidChecklistItem(item) {
+      return item is map &&
+        item.keys().hasAll(['id', 'label', 'status', 'note']) &&
+        item.keys().hasOnly(['id', 'label', 'status', 'note']) &&
+        item.id is string && item.id.size() >= 1 && item.id.size() <= 64 &&
+        item.label is string && item.label.size() >= 1 && item.label.size() <= 160 &&
+        item.status in ['Done', 'Not Done', 'Not Available', 'Pass', 'Attention', 'Fail', 'N/A'] &&
+        item.note is string && item.note.size() <= 300;
+    }
+
+    function isValidPartItem(item) {
+      return item is map &&
+        item.keys().hasAll(['name', 'qty', 'unit', 'remark']) &&
+        item.keys().hasOnly(['name', 'qty', 'unit', 'remark']) &&
+        item.name is string && item.name.size() >= 1 && item.name.size() <= 160 &&
+        item.qty is string && item.qty.size() >= 1 && item.qty.size() <= 20 &&
+        item.unit is string && item.unit.size() <= 30 &&
+        item.remark is string && item.remark.size() <= 200;
+    }
+
+    function isValidServiceReport(data) {
+      return data.size() == 30 &&
+        data.keys().hasOnly([
+          'ownerId', 'reportNumber', 'serviceDate', 'serviceType', 'status',
+          'clientId', 'clientName', 'siteAddress', 'contactPerson', 'contactPhone',
+          'technicianName', 'equipmentCategory', 'equipmentBrand', 'equipmentModel',
+          'serialNumber', 'capacity', 'refrigerantType', 'unitLocation',
+          'readings', 'checklist', 'partsUsed', 'faultSummary', 'workPerformed',
+          'recommendations', 'nextServiceDate', 'technicianSignature',
+          'clientSignature', 'clientSignerName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.reportNumber is string && data.reportNumber.size() >= 3 && data.reportNumber.size() <= 40 && data.reportNumber.matches('^[A-Za-z0-9\\-]+$') &&
+        isValidDateString(data.serviceDate) &&
+        data.serviceType in ['Preventive Maintenance', 'Breakdown Repair', 'Commissioning', 'AMC Inspection', 'Installation'] &&
+        data.status in ['Draft', 'Requires Follow-up', 'Completed'] &&
+        data.clientId is string && data.clientId.size() <= 128 &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160 &&
+        data.siteAddress is string && data.siteAddress.size() <= 400 &&
+        data.contactPerson is string && data.contactPerson.size() <= 120 &&
+        data.contactPhone is string && data.contactPhone.size() <= 40 &&
+        data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 120 &&
+        data.equipmentCategory in ['VRV / VRF System', 'Chiller Plant', 'Chilled Water Unit', 'Ductable / Package Unit', 'Split / Cassette AC', 'AHU / FCU', 'Cold Room', 'Other'] &&
+        data.equipmentBrand is string && data.equipmentBrand.size() <= 100 &&
+        data.equipmentModel is string && data.equipmentModel.size() <= 100 &&
+        data.serialNumber is string && data.serialNumber.size() <= 100 &&
+        data.capacity is string && data.capacity.size() <= 60 &&
+        data.refrigerantType is string && data.refrigerantType.size() <= 40 &&
+        data.unitLocation is string && data.unitLocation.size() <= 160 &&
+        isValidReadings(data.readings) &&
+        data.checklist is list && data.checklist.size() <= 20 &&
+        (data.checklist.size() == 0 || isValidChecklistItem(data.checklist[0])) &&
+        data.partsUsed is list && data.partsUsed.size() <= 25 &&
+        (data.partsUsed.size() == 0 || isValidPartItem(data.partsUsed[0])) &&
+        data.faultSummary is string && data.faultSummary.size() <= 2000 &&
+        data.workPerformed is string && data.workPerformed.size() <= 3000 &&
+        data.recommendations is string && data.recommendations.size() <= 2000 &&
+        isValidOptionalDateString(data.nextServiceDate) &&
+        data.technicianSignature is string && data.technicianSignature.size() <= 100000 &&
+        data.clientSignature is string && data.clientSignature.size() <= 100000 &&
+        data.clientSignerName is string && data.clientSignerName.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReportPhoto(data) {
+      return data.keys().hasAll([
+          'ownerId', 'reportId', 'caption', 'dataUrl', 'latitude',
+          'longitude', 'accuracyMeters', 'capturedAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'reportId', 'caption', 'dataUrl', 'latitude',
+          'longitude', 'accuracyMeters', 'capturedAt', 'createdAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.reportId) &&
+        data.caption is string && data.caption.size() <= 200 &&
+        data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 180000 &&
+        data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$') &&
+        isValidCoordinateString(data.latitude) &&
+        isValidCoordinateString(data.longitude) &&
+        isValidNumericString(data.accuracyMeters) &&
+        data.capturedAt is string && data.capturedAt.size() >= 10 && data.capturedAt.size() <= 40 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidVoiceMemo(data) {
+      return data.keys().hasAll([
+          'ownerId', 'reportId', 'title', 'mimeType', 'audioBlob',
+          'durationSec', 'sizeBytes', 'recordedAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'reportId', 'title', 'mimeType', 'audioBlob',
+          'durationSec', 'sizeBytes', 'recordedAt', 'createdAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.reportId) &&
+        data.title is string && data.title.size() <= 160 &&
+        data.mimeType in ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav'] &&
+        data.audioBlob is bytes && data.audioBlob.size() >= 16 && data.audioBlob.size() <= 550000 &&
+        data.durationSec is number && data.durationSec >= 1 && data.durationSec <= 65 &&
+        data.sizeBytes is number && data.sizeBytes >= 16 && data.sizeBytes <= 550000 &&
+        data.recordedAt is string && data.recordedAt.size() >= 10 && data.recordedAt.size() <= 40 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidChallanItem(item) {
+      return item is map &&
+        item.keys().hasAll(['description', 'modelOrCode', 'serialOrBatch', 'qty', 'unit', 'remarks']) &&
+        item.keys().hasOnly(['description', 'modelOrCode', 'serialOrBatch', 'qty', 'unit', 'remarks']) &&
+        item.description is string && item.description.size() >= 1 && item.description.size() <= 200 &&
+        item.modelOrCode is string && item.modelOrCode.size() <= 100 &&
+        item.serialOrBatch is string && item.serialOrBatch.size() <= 100 &&
+        item.qty is string && item.qty.size() >= 1 && item.qty.size() <= 20 &&
+        item.unit is string && item.unit.size() <= 30 &&
+        item.remarks is string && item.remarks.size() <= 200;
+    }
+
+    function isValidDeliveryChallan(data) {
+      return data.size() == 21 &&
+        data.keys().hasOnly([
+          'ownerId', 'challanNumber', 'challanDate', 'challanType', 'status',
+          'referencePoNumber', 'clientId', 'clientName', 'deliveryAddress',
+          'contactPerson', 'contactPhone', 'dispatchedBy', 'vehicleNumber',
+          'transporterName', 'items', 'specialInstructions',
+          'dispatcherSignature', 'receiverSignature', 'receiverName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.challanNumber is string && data.challanNumber.size() >= 3 && data.challanNumber.size() <= 40 && data.challanNumber.matches('^[A-Za-z0-9\\-]+$') &&
+        isValidDateString(data.challanDate) &&
+        data.challanType in ['Equipment Delivery', 'Spare Parts Dispatch', 'Returnable Gate Pass', 'Material Transfer', 'Warranty Replacement'] &&
+        data.status in ['Draft', 'Dispatched', 'Delivered'] &&
+        data.referencePoNumber is string && data.referencePoNumber.size() <= 80 &&
+        (data.clientId == '' || isValidId(data.clientId)) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160 &&
+        data.deliveryAddress is string && data.deliveryAddress.size() <= 400 &&
+        data.contactPerson is string && data.contactPerson.size() <= 120 &&
+        data.contactPhone is string && data.contactPhone.size() <= 40 &&
+        data.dispatchedBy is string && data.dispatchedBy.size() >= 1 && data.dispatchedBy.size() <= 120 &&
+        data.vehicleNumber is string && data.vehicleNumber.size() <= 40 &&
+        data.transporterName is string && data.transporterName.size() <= 120 &&
+        data.items is list && data.items.size() <= 30 &&
+        (data.items.size() == 0 || isValidChallanItem(data.items[0])) &&
+        data.specialInstructions is string && data.specialInstructions.size() <= 2000 &&
+        data.dispatcherSignature is string && data.dispatcherSignature.size() <= 100000 &&
+        data.receiverSignature is string && data.receiverSignature.size() <= 100000 &&
+        data.receiverName is string && data.receiverName.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Internal Admin & User PII collections remain locked ---
+    match /admins/{adminId} {
+      allow read, write: if false;
+    }
+
+    match /users/{userId} {
+      allow read, write: if false;
+    }
+
+    // --- Collection: /clients/{clientId} (Direct Workspace Access with Schema Validation) ---
+    match /clients/{clientId} {
+      allow get: if isValidId(clientId) && existing().ownerId is string;
+      allow list: if resource.data.ownerId >= '';
+      allow create: if isValidId(clientId) &&
+        isValidClientSite(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(clientId) &&
+        isValidClientSite(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'companyName', 'siteName', 'address', 'contactPerson',
+          'contactPhone', 'contactEmail', 'amcStatus', 'primaryEquipment', 'updatedAt'
+        ]);
+      allow delete: if isValidId(clientId) && existing().ownerId is string;
+    }
+
+    // --- Collection: /reports/{reportId} (HVAC Online Service Reports) ---
+    function isValidReportCreate(reportId, data) {
+      return isValidId(reportId) &&
+        isValidServiceReport(data) &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time &&
+        (data.clientId == '' || isValidId(data.clientId));
+    }
+
+    function isValidReportUpdate(reportId, data, prev) {
+      return isValidId(reportId) &&
+        isValidServiceReport(data) &&
+        data.ownerId == prev.ownerId &&
+        data.createdAt == prev.createdAt &&
+        data.updatedAt == request.time &&
+        !data.diff(prev).affectedKeys().hasAny(['ownerId', 'createdAt']) &&
+        (
+          data.clientId == prev.clientId ||
+          data.clientId == '' ||
+          isValidId(data.clientId)
+        );
+    }
+
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && existing().ownerId is string;
+      allow list: if resource.data.ownerId >= '';
+      allow create: if isValidReportCreate(reportId, request.resource.data);
+      allow update: if isValidReportUpdate(reportId, request.resource.data, resource.data);
+      allow delete: if isValidId(reportId) && existing().ownerId is string;
+
+      // --- Subcollection: /reports/{reportId}/photos/{photoId} (Master Gate Relational Sync) ---
+      match /photos/{photoId} {
+        allow get: if isValidId(reportId) &&
+          isValidId(photoId) &&
+          existing().ownerId is string &&
+          exists(/databases/$(database)/documents/reports/$(reportId));
+        allow list: if resource.data.ownerId >= '';
+        allow create: if isValidId(reportId) &&
+          isValidId(photoId) &&
+          isValidReportPhoto(incoming()) &&
+          incoming().reportId == reportId &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/reports/$(reportId));
+        allow update: if isValidId(reportId) &&
+          isValidId(photoId) &&
+          isValidReportPhoto(incoming()) &&
+          incoming().reportId == existing().reportId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().dataUrl == existing().dataUrl &&
+          incoming().latitude == existing().latitude &&
+          incoming().longitude == existing().longitude &&
+          incoming().accuracyMeters == existing().accuracyMeters &&
+          incoming().capturedAt == existing().capturedAt &&
+          incoming().createdAt == existing().createdAt &&
+          exists(/databases/$(database)/documents/reports/$(reportId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['caption']);
+        allow delete: if isValidId(reportId) &&
+          isValidId(photoId) &&
+          existing().ownerId is string &&
+          exists(/databases/$(database)/documents/reports/$(reportId));
+      }
+
+      // --- Subcollection: /reports/{reportId}/voiceMemos/{memoId} (Audio Blobs Master Gate) ---
+      match /voiceMemos/{memoId} {
+        allow get: if isValidId(reportId) &&
+          isValidId(memoId) &&
+          existing().ownerId is string &&
+          exists(/databases/$(database)/documents/reports/$(reportId));
+        allow list: if resource.data.ownerId >= '';
+        allow create: if isValidId(reportId) &&
+          isValidId(memoId) &&
+          isValidVoiceMemo(incoming()) &&
+          incoming().reportId == reportId &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/reports/$(reportId));
+        allow update: if isValidId(reportId) &&
+          isValidId(memoId) &&
+          isValidVoiceMemo(incoming()) &&
+          incoming().reportId == existing().reportId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().mimeType == existing().mimeType &&
+          incoming().durationSec == existing().durationSec &&
+          incoming().sizeBytes == existing().sizeBytes &&
+          incoming().recordedAt == existing().recordedAt &&
+          incoming().createdAt == existing().createdAt &&
+          exists(/databases/$(database)/documents/reports/$(reportId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title']);
+        allow delete: if isValidId(reportId) &&
+          isValidId(memoId) &&
+          existing().ownerId is string &&
+          exists(/databases/$(database)/documents/reports/$(reportId));
+      }
+    }
+
+    // --- Collection: /deliveryChallans/{challanId} (HVAC Equipment & Spare Parts Delivery Challans) ---
+    match /deliveryChallans/{challanId} {
+      allow get: if isValidId(challanId) && existing().ownerId is string;
+      allow list: if resource.data.ownerId >= '';
+      allow create: if isValidId(challanId) &&
+        isValidDeliveryChallan(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(challanId) &&
+        isValidDeliveryChallan(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'challanNumber', 'challanDate', 'challanType', 'status',
+          'referencePoNumber', 'clientId', 'clientName', 'deliveryAddress',
+          'contactPerson', 'contactPhone', 'dispatchedBy', 'vehicleNumber',
+          'transporterName', 'items', 'specialInstructions',
+          'dispatcherSignature', 'receiverSignature', 'receiverName', 'updatedAt'
+        ]);
+      allow delete: if isValidId(challanId) && existing().ownerId is string;
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "GROMOS INDIA",
+  "description": "Online HVAC field service report builder, technical diagnostic recorder, digital sign-off, and client equipment management platform for GROMOS INDIA.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
